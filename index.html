@@ -38,7 +38,7 @@ h1{margin:4px 0;font-size:clamp(72px,24vw,96px);line-height:1;letter-spacing:-3p
 #hold::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:50%;background:linear-gradient(165deg,#3b3b39,#1f1f1e);box-shadow:inset 0 3px 2px #fff4;opacity:0;transition:opacity .35s}
 #hold.dark::before{opacity:1}
 #hold:disabled{opacity:.6}
-.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.row{flex-wrap:wrap;display:flex;justify-content:space-between;align-items:center;gap:8px}
 .row.mid{justify-content:center}
 .t{min-height:48px;border:0;background:none;font-weight:600;padding:0 4px}
 .pill{min-height:56px;border:0;border-radius:32px;padding:0 24px;font-weight:700;font-size:19px;background:linear-gradient(175deg,#3b3b39,#1f1f1e);color:#fff;box-shadow:0 8px 13px #0004,inset 0 2px 1px #fff4;text-decoration:none;display:flex;align-items:center;justify-content:center}
@@ -99,7 +99,7 @@ select{width:100%;min-height:46px;font:inherit;border:0;border-radius:12px;backg
  <p style="margin:0;text-align:center;color:var(--soft);font-size:15px">Tap a day to see or fix its punches</p>
  <div class="col">
   <div class="row"><button class="t" id="prev">‹ Earlier</button><button class="t" id="back">Clock</button><button class="t" id="next">Later ›</button></div>
-  <div class="row"><button class="pill light" id="toCal">Calendar</button><button class="pill light" id="pay">Pay days</button></div>
+  <div class="row"><button class="pill light" id="toCal">Calendar</button><button class="pill light" id="pay">Pay days</button><button class="pill light" id="acct" hidden>Account</button></div>
   <button class="pill" id="email">Email my hours</button>
   <button class="t" id="csv">Download all hours as a spreadsheet</button>
  </div>
@@ -132,8 +132,11 @@ const brkMs=s=>s.breaks.reduce((a,b)=>a+Math.max(0,(b.e??s.out??now())-b.s),0);
 const workMs=s=>Math.max(0,(s.out??now())-s.in-brkMs(s));
 
 const KEY='timecard:v1';
+// The link to the sheet's script. Empty means hours stay only on this phone.
+const SYNC_URL='';
+let auth=null, dirty={}, syncNote='';
 let days={}, ready=false, settings={boss:'',name:''}, wk, month=iso(Date.now()).slice(0,7);
-try{const d=JSON.parse(localStorage.getItem(KEY)||'{}');days=d.days||{};settings={...settings,...d.settings};ready=true}catch(e){}
+try{const d=JSON.parse(localStorage.getItem(KEY)||'{}');days=d.days||{};settings={...settings,...d.settings};auth=d.auth||null;dirty=d.dirty||{};ready=true}catch(e){}
 wk=monday(iso(Date.now()));
 const clone=k=>JSON.parse(JSON.stringify(days[k]?.shifts||[]));
 const open=()=>{for(const k of Object.keys(days).sort().reverse())for(const[i,s]of days[k].shifts.entries())if(!s.out)return{k,i,s}};
@@ -143,9 +146,53 @@ const dayBrk=k=>(days[k]?.shifts||[]).reduce((a,s)=>a+brkMs(s),0);
 
 /* saving on this phone */
 let failed=false;
-function store(){try{localStorage.setItem(KEY,JSON.stringify({days,settings}));failed=false;return true}catch(e){failed=true;return false}}
-function save(k,shifts){if(shifts.length)days[k]={date:k,shifts};else delete days[k];store();render()}
+function store(){try{localStorage.setItem(KEY,JSON.stringify({days,settings,auth,dirty}));failed=false;return true}catch(e){failed=true;return false}}
+function save(k,shifts){days[k]={date:k,shifts,at:Date.now()};dirty[k]=1;store();render();sync()}
 $('msg').onclick=()=>{if(failed){store();render()}};
+
+/* copying to the sheet: the phone saves first, then sends what changed */
+let syncing=false, again=false;
+async function post(who,send){
+  const r=await fetch(SYNC_URL,{method:'POST',body:JSON.stringify({name:who.name,pin:who.pin,days:send})});
+  return r.json();
+}
+function merge(theirs){for(const[k,d]of Object.entries(theirs))if(!days[k]||(d.at||0)>(days[k].at||0)){days[k]=d;delete dirty[k]}}
+async function sync(){
+  if(!SYNC_URL||!auth)return;
+  if(syncing){again=true;return}
+  syncing=true;const who=auth,send={};for(const k in dirty)if(days[k])send[k]={...days[k],at:days[k].at||1};
+  try{
+    const r=await post(who,send);
+    if(auth!==who)return;
+    if(!r.ok){syncNote=r.error;return}
+    for(const k in send)if((days[k]?.at||1)===send[k].at)delete dirty[k];
+    merge(r.days);syncNote='';store();render();
+  }catch(e){syncNote='No signal. Your hours are safe on this phone and will send later.'}
+  finally{syncing=false;if(again){again=false;sync()}}
+}
+function signIn(){
+  dlg.onclick=null;
+  dlg.innerHTML=`<form class="col"><h2>Sign in</h2><p style="margin:0">Use the name and PIN you were given.</p><label>Name<input id="who" autocomplete="username" autocapitalize="words" required></label><label>PIN<input id="pin" type="password" inputmode="numeric" autocomplete="current-password" required></label><p id="res" role="status" style="margin:0;color:#a32708"></p><button class="pill" id="go">Sign in</button></form>`;
+  const q=s=>dlg.querySelector(s);
+  dlg.oncancel=e=>e.preventDefault();
+  q('form').onsubmit=async e=>{e.preventDefault();const who={name:q('#who').value.trim(),pin:q('#pin').value.trim()};q('#go').disabled=true;q('#res').textContent='Checking';
+    try{const r=await post(who,{});if(!r.ok)throw r.error;
+      auth={...who,name:r.name};settings.name=settings.name||r.name;for(const k in days)dirty[k]=1;merge(r.days);store();render();dlg.oncancel=null;dlg.close();sync()}
+    catch(x){q('#res').textContent=typeof x==='string'?x:'Could not reach the sheet. Check your signal.';q('#go').disabled=false}};
+  if(!dlg.open)dlg.showModal();
+}
+function account(){
+  dlg.onclick=null;
+  const waiting=Object.keys(dirty).length;
+  dlg.innerHTML=`<div class="col"><h2>${esc(auth.name)}</h2><p style="margin:0">${esc(syncNote||(waiting?'Sending your latest punches.':'Your hours are saved to the sheet.'))}</p><button class="pill" id="wid">Copy widget code</button><p style="margin:0;font-size:15px">For the dots widget: get the free Scriptable app, paste this into a new script, then add a medium Scriptable widget. The code holds your PIN, so don't share it.</p><button class="t" id="leave">Sign out</button><p id="res" role="status" style="margin:0"></p><button class="t" id="x">Close</button></div>`;
+  const q=s=>dlg.querySelector(s);let sure=!waiting;
+  q('#x').onclick=()=>dlg.close();
+  q('#wid').onclick=async()=>{try{const code=(await(await fetch('widget.js')).text()).replace('__URL__',()=>JSON.stringify(SYNC_URL)).replace('__NAME__',()=>JSON.stringify(auth.name)).replace('__PIN__',()=>JSON.stringify(auth.pin));
+    await navigator.clipboard.writeText(code);q('#res').textContent='Copied.'}catch(e){q('#res').textContent='Could not copy. Try again with a signal.'}};
+  q('#leave').onclick=()=>{if(!sure){sure=true;q('#res').textContent='Some punches have not been sent and would be lost. Tap Sign out again to go ahead.';return}
+    auth=null;dirty={};days={};settings={boss:'',name:''};store();render();signIn()};
+  dlg.showModal();
+}
 
 /* sound and buzz */
 let ac, voice;
@@ -220,7 +267,7 @@ function disarm(){clearTimeout(armed);armed=0;$('out').textContent='Clock out'}
 
 const weekKeys=()=>[0,1,2,3,4,5,6].map(i=>addDays(wk,i));
 const weekTotal=()=>weekKeys().reduce((a,k)=>a+dayWork(k),0);
-const shown=()=>weekKeys().filter(k=>at(k).getDay()%6||days[k]);
+const shown=()=>weekKeys().filter(k=>at(k).getDay()%6||days[k]?.shifts.length);
 const rangeText=()=>{const s=shown();return fmtD(s[0],{month:'short',day:'numeric'})+' to '+fmtD(s.at(-1),{month:'short',day:'numeric'})};
 
 let lastBars='';
@@ -333,7 +380,9 @@ document.addEventListener('visibilitychange',()=>{up();render()});
 if(!ready){$('top').textContent="Can't save on this phone";hold.textContent='Turn off Private Browsing'}
 else{wk=monday(iso(Date.now()));render()}
 navigator.storage?.persist?.();
-addEventListener('storage',e=>{if(e.key===KEY&&e.newValue){const d=JSON.parse(e.newValue);days=d.days;settings=d.settings;render()}});
+addEventListener('storage',e=>{if(e.key===KEY&&e.newValue){const d=JSON.parse(e.newValue);days=d.days;settings=d.settings;auth=d.auth;dirty=d.dirty||{};render()}});
+if(SYNC_URL){$('acct').hidden=false;$('acct').onclick=()=>auth?account():signIn();if(!auth)signIn();else sync();
+  addEventListener('online',sync);document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()})}
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
