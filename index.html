@@ -480,7 +480,9 @@ function editDay(k,draft){
     const s=read(false),i=+e.target.closest('.shift')?.dataset.i;
     if(a==='as')s.push({in:Math.min(toMs(k,'07:00'),now()),out:Math.min(toMs(k,'16:00'),now()),breaks:[]});
     if(a==='rs')s.splice(i,1);
-    if(a==='ab')s[i].breaks.push({s:toMs(k,'12:00'),e:toMs(k,'12:30')});
+    if(a==='ab'){const from=s[i].in||toMs(k,'08:00'),to=s[i].out||Date.now();let at=toMs(k,'12:00');
+      if(at<from||at+30*MIN>to)at=Math.max(from,Math.floor((from+to)/2/MIN-15)*MIN);
+      s[i].breaks.push({s:at,e:Math.min(at+30*MIN,Math.max(to,at+MIN))})}
     if(a==='rb')s[i].breaks.splice(+e.target.dataset.j,1);
     editDay(k,s)};
   if(!dlg.open)dlg.showModal();
@@ -632,7 +634,8 @@ const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 const shade=(h,k)=>'rgb('+rgb(h).map(v=>Math.round(Math.min(255,v*k+(k>1?(k-1)*90:0))))+')';
 const ngon=(n,r,y,cx=0,cz=0,turn=0,uneven)=>Array.from({length:n},(_,i)=>{const a=i/n*Math.PI*2+turn,q=r*(uneven?uneven[i%uneven.length]:1);return[cx+Math.cos(a)*q,y,cz+Math.sin(a)*q]});
 // a prism from y0 up to y1
-function prism(out,n,r0,y0,r1,y1,side,top,o={}){const lo=ngon(n,r0,y0,o.x,o.z,o.turn,o.uneven),hi=ngon(n,r1,y1,o.x,o.z,o.turn,o.uneven);
+function prism(out,n,r0,y0,r1,y1,side,top,o={}){
+  if(n>=7&&!o.uneven){out.push({round:true,lo:ngon(72,r0,y0,o.x,o.z),hi:ngon(72,r1,y1,o.x,o.z),axis:[o.x||0,0,o.z||0],c:side,cap:top,layer:o.layer??1,top:o.name});return}const lo=ngon(n,r0,y0,o.x,o.z,o.turn,o.uneven),hi=ngon(n,r1,y1,o.x,o.z,o.turn,o.uneven);
   for(let i=0;i<n;i++){const j=(i+1)%n;out.push({p:[lo[i],hi[i],hi[j],lo[j]],c:typeof side==='function'?side(i):side,layer:o.layer??1})}
   out.push({p:hi.slice().reverse(),c:top,layer:o.layer??1,top:o.name})}
 function scene(t){
@@ -646,9 +649,9 @@ function scene(t){
   if(theme==='timber')[[-.95,-.7,1],[-.62,-1.02,.7]].forEach(([x,z,k])=>{prism(f,7,.2*k,-.02,.01,.55*k,'#0f4a3f','#0f4a3f',{x,z});prism(f,7,.15*k,.22*k,.01,.8*k,'#14574a','#14574a',{x,z})});
   prism(f,28,.86,-.04,.84,.14,holo?'#8d8796':c.side,holo?'#b9b4c2':c.top);
   const h=.6-press*.42,iris=['#bcd6ff','#d9c4ff','#ffc3e0','#ffd2b0','#f4f5b8','#c2f7df'];
-  const capC=on?(holo?i=>iris[Math.floor(i/28*12)%6]:c.on||c.cap):c.cap;
-  prism(f,28,.68,.14,.68,h-.05,capC,typeof capC==='function'?'#f4eefb':capC);
-  prism(f,28,.68,h-.05,.6,h+.03,capC,typeof capC==='function'?'#f4eefb':capC,{name:'face'});
+  const capC=on?(holo?iris:c.on||c.cap):c.cap;
+  prism(f,28,.68,.14,.68,h-.05,capC,Array.isArray(capC)?'#f4eefb':capC);
+  prism(f,28,.68,h-.05,.6,h+.03,capC,Array.isArray(capC)?'#f4eefb':capC,{name:'face'});
   // clock hands lying on the button
   const d=new Date(),hand=(turn,len,w)=>{const a=turn*Math.PI*2-Math.PI/2,x=Math.cos(a),z=Math.sin(a),y=h+.045;
     f.push({p:[[-z*w,y,x*w],[x*len,y,z*len],[z*w,y,-x*w],[-x*w,y,-z*w]],c:on&&holo?'#1b1920':c.hand,layer:2,flat:true})};
@@ -658,6 +661,9 @@ function scene(t){
     const top=[x,yy+q*1.8,z],bot=[x,yy-q*1.8,z],m=ngon(3,q,yy,x,z,a*3);
     m.forEach((v,i)=>{const w=m[(i+1)%3],col=holo?['#8e8a99','#f6f4f8','#ffd27a'][i]:c.lit;f.push({p:[v,top,w],c:col,layer:1},{p:[w,bot,v],c:col,layer:1})})});
   return f}
+function hull(pts){const p=[...pts].sort((a,b)=>a[0]-b[0]||a[1]-b[1]),turns=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const half=list=>{const h=[];for(const q of list){while(h.length>1&&turns(h.at(-2),h.at(-1),q)<=0)h.pop();h.push(q)}h.pop();return h};
+  return half(p).concat(half(p.reverse()))}
 function paintStage(t){
   const W=stage.clientWidth,H=stage.clientHeight,r=Math.min(devicePixelRatio||1,2);if(!W)return;
   if(stage.width!==Math.round(W*r)){stage.width=Math.round(W*r);stage.height=Math.round(H*r)}
@@ -668,18 +674,30 @@ function paintStage(t){
   // soft shadow that stays put while the object floats
   const g=pen.createRadialGradient(W/2,H*.73,4,W/2,H*.73,W*.34);g.addColorStop(0,theme==='holo'?'#c0488055':'#0005');g.addColorStop(1,'#0000');
   pen.save();pen.translate(0,H*.73);pen.scale(1,.3);pen.translate(0,-H*.73);pen.fillStyle=g;pen.fillRect(0,H*.73-W*.34,W,W*.68);pen.restore();
-  const faces=scene(t).map(f=>{const v=f.p.map(turn),s=v.map(put);
+  const faces=scene(t).map(f=>{
+    if(f.round){const lo=f.lo.map(q=>put(turn(q))),hi=f.hi.map(q=>put(turn(q)));return{...f,lo,hi,z:turn(f.axis)[2]}}
+    const v=f.p.map(turn),s=v.map(put);
     let area=0;for(let i=0;i<s.length;i++){const a=s[i],b=s[(i+1)%s.length];area+=a[0]*b[1]-b[0]*a[1]}
     const[a,b,c]=v,u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],w=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
     let n=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]];const len=Math.hypot(...n)||1;n=n.map(q=>q/len);if(n[2]<0)n=n.map(q=>-q);
     return{...f,s,area,z:v.reduce((q,p)=>q+p[2],0)/v.length,light:Math.max(0,n[0]*-.45+n[1]*.7+n[2]*.55)}})
-    .filter(f=>f.flat||f.area<0).sort((a,b)=>a.layer-b.layer||a.z-b.z);
+    .filter(f=>f.round||f.flat||f.area<0).sort((a,b)=>a.layer-b.layer||a.z-b.z);
   const path=(s,dx=0)=>{pen.beginPath();s.forEach(([x,y],i)=>i?pen.lineTo(x+dx,y):pen.moveTo(x+dx,y));pen.closePath()};
+  const iris=theme==='holo'&&live.on;
   for(const f of faces){
+    if(f.round){
+      const out=hull(f.lo.concat(f.hi)),xs=out.map(q=>q[0]),l=Math.min(...xs),r_=Math.max(...xs);
+      if(theme==='holo')for(const[dx,col]of[[-2.5,'#3d7bffaa'],[2.5,'#ff8a2aaa']]){path(out,dx);pen.fillStyle=col;pen.fill()}
+      const side=pen.createLinearGradient(l,0,r_,0),stops=[0,.12,.3,.5,.72,.88,1],light=[.7,.98,1.16,1.02,.82,.68,.56];
+      stops.forEach((q,i)=>side.addColorStop(q,shade(Array.isArray(f.c)?f.c[i%f.c.length]:f.c,light[i])));
+      path(out);pen.fillStyle=side;pen.fill();
+      let top=shade(f.cap,1.08);
+      if(f.top==='face'&&iris){top=pen.createLinearGradient(l,0,r_,H*.6);['#bcd6ff','#f1ccff','#ffc3d0','#ffdcae','#c2f7ef'].forEach((q,i)=>top.addColorStop(i/4,q))}
+      path(f.hi);pen.fillStyle=top;pen.fill();pen.lineWidth=1.2;pen.strokeStyle='#ffffff44';pen.stroke();
+      continue}
     // colored edges, like light through glass
     if(theme==='holo'&&f.layer===1)for(const[dx,col]of[[-2.5,'#3d7bffaa'],[2.5,'#ff8a2aaa']]){path(f.s,dx);pen.fillStyle=col;pen.fill()}
     path(f.s);const col=shade(f.c,.62+f.light*.55);pen.fillStyle=col;pen.strokeStyle=col;pen.lineWidth=.7;
-    if(f.top==='face'&&theme==='holo'&&live.on){const xs=f.s.map(p=>p[0]),gr=pen.createLinearGradient(Math.min(...xs),0,Math.max(...xs),H*.6);['#bcd6ff','#f1ccff','#ffc3d0','#ffdcae','#c2f7ef'].forEach((q,i)=>gr.addColorStop(i/4,q));pen.fillStyle=gr;pen.strokeStyle=gr}
     pen.fill();pen.stroke()}
 }
 let orbit=0;
