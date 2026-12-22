@@ -95,7 +95,7 @@ select{width:100%;min-height:46px;font:inherit;border:0;border-radius:12px;backg
  <div class="col">
   <p id="msg" role="status"></p>
   <div class="row mid"><button class="pill light" id="brk" hidden>Start break</button></div>
-  <div class="row"><button class="t" id="toWeek">This week</button><button class="t" id="out" hidden>Clock out</button></div>
+  <div class="row"><button class="t" id="toWeek">This week</button><button class="t" id="mus" aria-pressed="false">♪ Music off</button><button class="t" id="out" hidden>Clock out</button></div>
  </div>
 </main>
 <main id="week" hidden>
@@ -211,12 +211,43 @@ try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}
 let rest=0;
 function session(t){try{navigator.audioSession.type=t}catch(e){}}
 function audio(){ac??=new (window.AudioContext||window.webkitAudioContext)();if(ac.state!=='running')ac.resume();return ac}
-function loud(){clearTimeout(rest);if(!rest)session('playback');rest=setTimeout(()=>{session('ambient');rest=0},2500)}
+function loud(){clearTimeout(rest);if(!rest)session('playback');rest=setTimeout(()=>{session(tune?'playback':'ambient');rest=0},2500)}
 function tone(type,f0,f1,dur,vol,delay=0){const a=audio(),t=a.currentTime+delay,o=a.createOscillator(),g=a.createGain();o.type=type;o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(f1,t+dur);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(a.destination);o.start(t);o.stop(t+dur)}
 const HOLD=850;
 function buildUp(){try{loud();const a=audio(),t=a.currentTime,o=a.createOscillator(),f=a.createBiquadFilter(),g=a.createGain();o.type='sawtooth';o.frequency.setValueAtTime(55,t);o.frequency.exponentialRampToValueAtTime(330,t+HOLD/1000);f.type='lowpass';f.frequency.setValueAtTime(200,t);f.frequency.exponentialRampToValueAtTime(2600,t+HOLD/1000);g.gain.setValueAtTime(.01,t);g.gain.exponentialRampToValueAtTime(.22,t+HOLD/1000);o.connect(f).connect(g).connect(a.destination);o.start(t);voice={o,g};let d=0,gap=.16;while(d<HOLD/1000){tone('square',1600,900,.018,.08,d);d+=gap;gap=Math.max(.04,gap*.86)}}catch(e){}}
 function hush(){try{voice?.o.stop(ac.currentTime+.03)}catch(e){}voice=null}
 function thunk(){try{loud();tone('sine',190,45,.28,.8);tone('square',2400,500,.04,.25);tone('triangle',660,660,.18,.2,.09);tone('triangle',990,990,.4,.16,.19)}catch(e){}try{navigator.vibrate?.([30,40,60]);$('hap').click()}catch(e){}}
+
+/* background music: an original loop made on the phone, no sound files */
+const MUSKEY='timecard:music';
+const CHORDS=[[48,55,64,71],[45,52,60,67],[41,48,57,64],[43,50,59,62]];
+const SCALE=[72,74,76,79,81,84,86];
+let tune=null,wantMusic=false;
+try{wantMusic=localStorage.getItem(MUSKEY)==='1'}catch(e){}
+function note(out,n,t,dur,vol){const a=audio(),g=a.createGain();g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.015);g.gain.exponentialRampToValueAtTime(.0001,t+dur);g.connect(out);
+  [['sine',0,1],['triangle',12,.14]].forEach(([type,up,mix])=>{const o=a.createOscillator(),m=a.createGain();o.type=type;o.frequency.value=440*2**((n+up-69)/12);m.gain.value=mix;o.connect(m).connect(g);o.start(t);o.stop(t+dur)})}
+function startMusic(){
+  if(tune||document.hidden)return;
+  try{session('playback');const a=audio(),out=a.createGain(),echo=a.createDelay(1),back=a.createGain(),soft=a.createBiquadFilter();
+    echo.delayTime.value=.56;back.gain.value=.38;soft.type='lowpass';soft.frequency.value=1700;
+    out.connect(a.destination);out.connect(echo);echo.connect(soft).connect(back).connect(echo);back.connect(a.destination);
+    const beat=.75;let t=0,bar=0,at=3;
+    const fill=()=>{if(a.state!=='running')return;if(t<a.currentTime)t=a.currentTime+.08;
+      while(t<a.currentTime+1){CHORDS[(bar>>1)%4].forEach((n,i)=>note(out,n,t+i*.09,4*beat,.045));
+        for(let i=0;i<4;i++)if(Math.random()<.55){at=Math.max(0,Math.min(SCALE.length-1,at+Math.floor(Math.random()*5)-2));note(out,SCALE[at],t+i*beat+(i?0:.3),2.2,.085)}
+        t+=4*beat;bar++}};
+    tune={out,back,timer:setInterval(fill,200)};fill()}catch(e){}}
+function stopMusic(){if(!tune)return;const{out,back,timer}=tune;tune=null;clearInterval(timer);
+  try{out.gain.setTargetAtTime(0,ac.currentTime,.06);back.gain.setTargetAtTime(0,ac.currentTime,.06);setTimeout(()=>{out.disconnect();back.disconnect()},500);session('ambient')}catch(e){}}
+function musicLabel(){$('mus').textContent=wantMusic?'♪ Music on':'♪ Music off';$('mus').setAttribute('aria-pressed',wantMusic)}
+$('mus').onclick=()=>{
+  if(wantMusic&&!tune)return startMusic();
+  wantMusic=!wantMusic;try{localStorage.setItem(MUSKEY,wantMusic?'1':'0')}catch(e){}
+  musicLabel();wantMusic?startMusic():stopMusic()};
+musicLabel();
+// a phone only lets sound start after a touch
+['pointerdown','keydown'].forEach(n=>addEventListener(n,e=>{if(!wantMusic||e.target.closest?.('#mus'))return;if(tune)audio();else startMusic()},true));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopMusic();else if(wantMusic)startMusic()});
 
 /* press and hold */
 const hold=$('hold'),ring=$('ring');let raf=0,anims=[],streaks=[];
