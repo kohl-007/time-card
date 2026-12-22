@@ -107,6 +107,7 @@ select{width:100%;min-height:46px;font:inherit;border:0;border-radius:12px;backg
   <div class="row pills"><button class="pill light" id="toCal">Calendar</button><button class="pill light" id="toYear">Dots</button><button class="pill light" id="pay">Pay days</button><button class="pill light" id="acct" hidden>Account</button></div>
   <button class="pill" id="email">Email my hours</button>
   <button class="t" id="csv">Download all hours as a spreadsheet</button>
+  <button class="t" id="imp">Import hours from another app</button>
  </div>
 </main>
 <main id="cal" hidden>
@@ -393,6 +394,79 @@ $('email').onclick=()=>{
   q('#x').onclick=()=>dlg.close();dlg.onclick=null;
   q('#copy').onclick=()=>navigator.clipboard.writeText(subject()+'\n\n'+body()).then(()=>q('#res').textContent='Copied.',()=>q('#res').textContent='Could not copy. Press and hold the text above instead.');
   q('#share').onclick=()=>navigator.share({title:subject(),text:body()}).catch(()=>{});
+  dlg.showModal();
+};
+
+/* bring in hours from another app: a CSV or pasted table with a date, a time in, a time out and maybe break minutes */
+function cells(text){
+  const first=text.split('\n').find(l=>l.trim())||'',sep=first.includes('\t')?'\t':first.split(';').length>first.split(',').length?';':',';
+  const rows=[];let row=[],v='',q=false;
+  for(let i=0;i<text.length;i++){const c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){v+='"';i++}else q=false}else v+=c}
+    else if(c==='"'&&!v.trim())q=true,v='';
+    else if(c===sep){row.push(v);v=''}
+    else if(c==='\n'){row.push(v);rows.push(row);row=[];v=''}
+    else if(c!=='\r')v+=c}
+  row.push(v);rows.push(row);
+  return rows.map(r=>r.map(x=>x.trim())).filter(r=>r.some(Boolean));
+}
+function readDate(v){
+  let m=v.match(/(\d{4})-(\d{1,2})-(\d{1,2})/),y,mo,d;
+  if(m)[,y,mo,d]=m;
+  else if(m=v.match(/\b(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{4}|\d{2}))?\b/)){[,mo,d,y]=m;y??=new Date().getFullYear();if(y<100)y=+y+2000}
+  else if(m=v.match(/(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? +(\d{1,2})(?:,? +(\d{4}))?/i)){mo='janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(m[1].toLowerCase())/3+1;d=m[2];y=m[3]||new Date().getFullYear()}
+  else return null;
+  const t=new Date(+y,mo-1,+d);
+  return t.getMonth()===mo-1&&t.getDate()===+d?iso(t):null;
+}
+function readTime(v){
+  const m=v.match(/\b(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?\.?m?\.?|\b(\d{1,2})()\s*([ap])\.?m?\b/i);
+  if(!m)return null;
+  let h=+(m[1]??m[4]);const min=+(m[2]||0),ap=(m[3]||m[6]||'').toLowerCase();
+  if(min>59||(ap?h<1||h>12:h>23))return null;
+  if(ap)h=h%12+(ap==='p'?12:0);
+  return pad(h)+':'+pad(min);
+}
+function readBreak(v){
+  if(!v)return 0;
+  const m=v.match(/^(\d+):(\d{2})/);if(m)return +m[1]*60+ +m[2];
+  const h=v.match(/([\d.]+)\s*h/i),mi=v.match(/([\d.]+)\s*m/i);
+  if(h||mi)return Math.round((h?h[1]*60:0)+(mi?+mi[1]:0));
+  return Math.round(+v)||0;
+}
+function readHours(text){
+  const rows=cells(text),out={};let bad=0;if(!rows.length)return{out,bad};
+  const head=rows[0].map(x=>x.toLowerCase()),titled=!rows[0].some(readDate);
+  const find=(re,not)=>head.findIndex(h=>re.test(h)&&!(not&&not.test(h)));
+  let c={d:find(/date|day/,/total|hour|in|out/),i:find(/\bin\b|start|begin|from/,/break|lunch/),o:find(/\bout\b|end|finish|stop|\bto\b/,/break|lunch/),b:find(/break|lunch|unpaid/,/start|end|\bin\b|\bout\b/)};
+  if(!titled)c={d:0,i:1,o:2,b:3};
+  else if(c.d<0)c.d=c.i;
+  if(c.i<0||c.o<0)return{out,bad:rows.length-1,cols:true};
+  for(const r of rows.slice(titled?1:0)){
+    const k=readDate(r[c.d]||'')||readDate(r[c.i]||''),a=readTime(r[c.i]||''),z=readTime(r[c.o]||'');
+    if(!k||!a||!z){bad++;continue}
+    const sin=toMs(k,a),sout=toMs(k,z,sin+MIN),brk=readBreak(r[c.b])*MIN;
+    if(sout>Date.now()+MIN||brk>=sout-sin){bad++;continue}
+    const s=sin+Math.floor((sout-sin-brk)/2/MIN)*MIN;
+    (out[k]??=[]).push({in:sin,out:sout,breaks:brk?[{s,e:s+brk}]:[]});
+  }
+  return{out,bad};
+}
+$('imp').onclick=()=>{
+  dlg.onclick=null;
+  dlg.innerHTML=`<div class="col"><h2>Import hours</h2><p style="margin:0">Export a spreadsheet (CSV) from your other app and choose it here, or paste the rows. It needs a date, clock in and clock out. Break minutes are optional.</p><label>Choose a file<input type="file" id="file" accept=".csv,.tsv,.txt,text/*" style="padding:10px"></label><label>Or paste the rows<textarea id="rows" rows="5" placeholder="Date, Clock in, Clock out, Break&#10;12/14/2026, 7:00 AM, 3:30 PM, 30" style="font:inherit;font-size:16px;border:0;border-radius:12px;padding:10px;width:100%"></textarea></label><p id="res" role="status" style="margin:0"></p><button class="pill" id="ok" disabled>Add these days</button><button class="t" id="x">Cancel</button></div>`;
+  const q=s=>dlg.querySelector(s);let add={};
+  const look=()=>{
+    const r=readHours(q('#rows').value),all=Object.keys(r.out).sort(),free=all.filter(k=>!days[k]?.shifts.length);
+    add=Object.fromEntries(free.map(k=>[k,r.out[k]]));
+    const n=free.length,had=all.length-n,day=x=>x+(x===1?' day':' days');
+    q('#res').textContent=!q('#rows').value.trim()?'':r.cols?'Could not find the clock in and clock out columns.':[n?'Found '+day(n)+', '+[...new Set([free[0],free.at(-1)])].map(k=>fmtD(k,{month:'short',day:'numeric'})).join(' to ')+'.':'Nothing new to add.',had?day(had)+' already had punches and will be left alone.':'',r.bad?r.bad+(r.bad===1?' row':' rows')+' could not be read.':''].filter(Boolean).join(' ');
+    q('#ok').disabled=!n;q('#ok').style.opacity=n?1:.4};
+  q('#rows').oninput=look;q('#ok').style.opacity=.4;
+  q('#file').onchange=async e=>{const f=e.target.files[0];if(f){q('#rows').value=(await f.text()).replace(/^\ufeff/,'');look()}};
+  q('#x').onclick=()=>dlg.close();
+  q('#ok').onclick=()=>{if(!ready)return;for(const[k,v]of Object.entries(add)){days[k]={date:k,shifts:v,at:Date.now()};dirty[k]=1}
+    if(!store()){q('#res').textContent='That did not save. Try again.';return}dlg.close();render();sync()};
   dlg.showModal();
 };
 
