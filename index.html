@@ -42,6 +42,7 @@ h1{margin:4px 0;font-size:clamp(72px,24vw,96px);line-height:1;letter-spacing:-3p
 .row.mid{justify-content:center}
 .t{min-height:48px;border:0;background:none;font-weight:600;padding:0 4px}
 .pill{min-height:56px;border:0;border-radius:32px;padding:0 24px;font-weight:700;font-size:19px;background:linear-gradient(175deg,#3b3b39,#1f1f1e);color:#fff;box-shadow:0 8px 13px #0004,inset 0 2px 1px #fff4;text-decoration:none;display:flex;align-items:center;justify-content:center}
+.pills .pill{flex:1 1 40%;padding:0 12px}
 .pill.light{background:linear-gradient(175deg,#eeeee9,#d2d2cb);color:var(--ink);box-shadow:0 5px 9px #0003,inset 0 2px 1px #fff}
 #msg{margin:0;text-align:center;min-height:24px;color:#a32708;font-weight:600}
 #bars{display:flex;gap:6px}
@@ -68,6 +69,10 @@ button:not(#hold):active{transform:scale(.95)}
 input[type=time],input[type=date]{-webkit-appearance:none;appearance:none;display:block;height:46px;max-width:100%}
 select{width:100%;min-height:46px;font:inherit;border:0;border-radius:12px;background:#fff;padding:0 12px;color:var(--ink)}
 .shift .t{min-height:44px;font-size:15px;padding:0 6px}
+.year{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:7px;width:100%}
+.year i{aspect-ratio:1;border-radius:50%;background:#c2c2bb}
+.year i.past{background:#8d8d86}.year i.worked{background:var(--or)}.year i.today{outline:2px solid var(--ink);outline-offset:2px}
+#year .row{justify-content:center}
 .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;text-align:center}
 .grid span{font-size:13px;color:var(--soft);font-weight:600}
 .grid button{aspect-ratio:3/4;border:0;border-radius:12px;background:var(--well);box-shadow:inset 0 2px 4px #0003;padding:2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:14px;font-weight:600}
@@ -99,7 +104,7 @@ select{width:100%;min-height:46px;font:inherit;border:0;border-radius:12px;backg
  <p style="margin:0;text-align:center;color:var(--soft);font-size:15px">Tap a day to see or fix its punches</p>
  <div class="col">
   <div class="row"><button class="t" id="prev">‹ Earlier</button><button class="t" id="back">Clock</button><button class="t" id="next">Later ›</button></div>
-  <div class="row"><button class="pill light" id="toCal">Calendar</button><button class="pill light" id="pay">Pay days</button><button class="pill light" id="acct" hidden>Account</button></div>
+  <div class="row pills"><button class="pill light" id="toCal">Calendar</button><button class="pill light" id="toYear">Dots</button><button class="pill light" id="pay">Pay days</button><button class="pill light" id="acct" hidden>Account</button></div>
   <button class="pill" id="email">Email my hours</button>
   <button class="t" id="csv">Download all hours as a spreadsheet</button>
  </div>
@@ -109,6 +114,11 @@ select{width:100%;min-height:46px;font:inherit;border:0;border-radius:12px;backg
  <div class="grid" id="grid"></div>
  <p style="margin:0;text-align:center;color:var(--soft);font-size:15px">A dark bottom edge marks payday. Tap a day to fix it.</p>
  <div class="row"><button class="t" id="mprev">‹ Month</button><button class="t" id="calBack">Back</button><button class="t" id="mnext">Month ›</button></div>
+</main>
+<main id="year" hidden>
+ <header><p id="yr"></p><h1 id="ycount" style="font-size:64px"></h1><p id="yword"></p></header>
+ <div class="year" id="dots" role="img"></div>
+ <div class="row"><button class="t" id="yearBack">Back</button></div>
 </main>
 <dialog id="dlg"></dialog>
 <div id="cheer" role="status"><i id="wash"></i><div id="badge"><svg width="70" height="70" viewBox="0 0 24 24" fill="none" stroke="#e63c14" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><div id="said"></div></div>
@@ -290,14 +300,25 @@ function render(){
   const html=shown().map(k=>`<button data-k="${k}" aria-label="${fmtD(k,{weekday:'long'})} ${hm(dayWork(k))}"><span>${col(dayWork(k))}</span><span class="well">${dayWork(k)?`<i style="height:${Math.max(12,dayWork(k)/max*100)}%"></i>`:''}</span><span style="color:var(--soft)">${fmtD(k,{weekday:'short'})}</span></button>`).join('');
   if(html!==lastBars){$('bars').innerHTML=lastBars=html}
   $('paid').textContent='Payday '+fmtD(payDate(wk),{weekday:'short',month:'short',day:'numeric'});
-  renderCal(today);
+  renderCal(today);renderYear(today);
   $('next').disabled=wk>=monday(today);$('next').style.opacity=$('next').disabled?.3:1;
 }
-const view=v=>{for(const m of ['home','week','cal'])$(m).hidden=m!==v;scrollTo(0,0)};
+const view=v=>{for(const m of ['home','week','cal','year'])$(m).hidden=m!==v;scrollTo(0,0)};
 $('toWeek').onclick=()=>{wk=monday(iso(Date.now()));render();view('week')};
 $('back').onclick=()=>view('home');
 $('toCal').onclick=()=>{month=wk.slice(0,7);render();view('cal')};
 $('calBack').onclick=()=>view('week');
+$('toYear').onclick=()=>{render();view('year')};
+$('yearBack').onclick=()=>view('week');
+let lastYear='';
+function renderYear(today){
+  const y=today.slice(0,4);let html='',n=0;
+  for(let k=y+'-01-01';k.startsWith(y);k=addDays(k,1)){const w=dayWork(k)>0;if(w)n++;html+='<i class="'+(w?'worked':k<today?'past':'')+(k===today?' today':'')+'"></i>'}
+  const word=(n===1?'day':'days')+' worked';
+  $('yr').textContent=y;$('ycount').textContent=n;$('yword').textContent=word;
+  $('dots').setAttribute('aria-label',n+' '+word+' in '+y);
+  if(html!==lastYear)$('dots').innerHTML=lastYear=html;
+}
 const shift=n=>{const d=at(month+'-01');d.setMonth(d.getMonth()+n);month=iso(d).slice(0,7);render()};
 $('mprev').onclick=()=>shift(-1);$('mnext').onclick=()=>shift(1);
 let lastCal='';
