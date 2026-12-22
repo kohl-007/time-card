@@ -133,7 +133,7 @@ const workMs=s=>Math.max(0,(s.out??now())-s.in-brkMs(s));
 
 const KEY='timecard:v1';
 // The link to the sheet's script. Empty means hours stay only on this phone.
-const SYNC_URL='';
+const SYNC_URL='https://script.google.com/macros/s/AKfycbwG31dOut1sFfplWEsDAgHhLK98WABOo9CdDNmJWP4xulHNkbCHTn0pOz_3Cnl7mhkd/exec';
 let auth=null, dirty={}, syncNote='';
 let days={}, ready=false, settings={boss:'',name:''}, wk, month=iso(Date.now()).slice(0,7);
 try{const d=JSON.parse(localStorage.getItem(KEY)||'{}');days=d.days||{};settings={...settings,...d.settings};auth=d.auth||null;dirty=d.dirty||{};ready=true}catch(e){}
