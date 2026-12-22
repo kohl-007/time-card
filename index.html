@@ -200,7 +200,7 @@ html[data-style]:not([data-style=classic]) #hold{inset:0;background:none;box-sha
  </div>
 </main>
 <main id="week" hidden>
- <header><p id="range"></p><h1 id="total"></h1><p id="breaks"></p><p id="paid"></p></header>
+ <header><p id="range"></p><h1 id="total"></h1><p id="breaks"></p><p id="paid"></p><p id="est" hidden></p></header>
  <div id="bars"></div>
  <p style="margin:0;text-align:center;color:var(--soft);font-size:15px">Tap a day to see or fix its punches</p>
  <div class="col">
@@ -425,6 +425,7 @@ $('out').onclick=()=>{const o=open();if(!o)return;if(!armed){$('out').textConten
 function disarm(){clearTimeout(armed);armed=0;$('out').textContent='Clock out'}
 
 const weekKeys=()=>[0,1,2,3,4,5,6].map(i=>addDays(wk,i));
+const money=n=>'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const weekTotal=()=>weekKeys().reduce((a,k)=>a+dayWork(k),0);
 const shown=()=>weekKeys().filter(k=>at(k).getDay()%6||days[k]?.shifts.length);
 const rangeText=()=>{const s=shown();return fmtD(s[0],{month:'short',day:'numeric'})+' to '+fmtD(s.at(-1),{month:'short',day:'numeric'})};
@@ -450,6 +451,8 @@ function render(){
   const html=shown().map(k=>`<button data-k="${k}" aria-label="${fmtD(k,{weekday:'long'})} ${hm(dayWork(k))}"><span>${col(dayWork(k))}</span><span class="well">${dayWork(k)?`<i style="height:${Math.max(12,dayWork(k)/max*100)}%"></i>`:''}</span><span style="color:var(--soft)">${fmtD(k,{weekday:'short'})}</span></button>`).join('');
   if(html!==lastBars){$('bars').innerHTML=lastBars=html}
   $('paid').textContent='Payday '+fmtD(payDate(wk),{weekday:'short',month:'short',day:'numeric'});
+  const wage=+settings.wage||0,hrs=weekTotal()/36e5,over=Math.max(0,hrs-40);$('est').hidden=!wage;
+  $('est').textContent='About '+money((hrs+over*.5)*wage)+' before taxes'+(over?', with overtime':'');
   renderCal(today);renderYear(today);
   $('next').disabled=wk>=monday(today);$('next').style.opacity=$('next').disabled?.3:1;
 }
@@ -626,10 +629,16 @@ $('tabs').onclick=e=>{const v=e.target.closest('button')?.dataset.v;if(!v)return
   else $('pay').click()};
 $('add').onclick=()=>{const k=iso(Date.now());if(ready)editDay(k,clone(k))};
 $('set').onclick=()=>{
-  const items=[['look','Style',THEMES[theme][0]],['mus','Music',wantMusic?'On':'Off'],['acct','Account',''],['imp','Import hours',''],['csv','Download spreadsheet','']].filter(([id])=>id!=='acct'||!$('acct').hidden);
+  const items=[['look','Style',THEMES[theme][0]],['mus','Music',wantMusic?'On':'Off'],['acct','Account',''],['wage','Hourly wage',+settings.wage?money(+settings.wage):'Off'],['imp','Import hours',''],['csv','Download spreadsheet','']].filter(([id])=>id!=='acct'||!$('acct').hidden);
   dlg.innerHTML=`<div class="col"><h2>Settings</h2>${items.map(([id,n,v])=>`<button class="menu" data-go="${id}"><span>${n}</span><span style="color:var(--soft);font-weight:500">${v}</span></button>`).join('')}<button class="t" data-go="">Close</button></div>`;
-  dlg.onclick=e=>{const id=e.target.closest('[data-go]')?.dataset.go;if(id==null)return;e.stopPropagation();dlg.close();if(id)$(id).click()};
+  dlg.onclick=e=>{const id=e.target.closest('[data-go]')?.dataset.go;if(id==null)return;e.stopPropagation();dlg.close();if(id==='wage')askWage();else if(id)$(id).click()};
   dlg.showModal()};
+function askWage(){
+  dlg.innerHTML=`<div class="col"><h2>Hourly wage</h2><p style="margin:0">Shows an estimate of each week's pay, with time and a half over 40 hours. It stays on this phone and is not put in your email or sheet.</p><label>Dollars per hour<input id="rate" type="number" inputmode="decimal" min="0" step="0.01" value="${+settings.wage||''}"></label><p id="res" role="status" style="margin:0"></p><button class="pill" id="ok">Save</button><button class="t" id="x">Cancel</button></div>`;
+  const q=s=>dlg.querySelector(s);dlg.onclick=null;q('#x').onclick=()=>dlg.close();
+  q('#ok').onclick=()=>{if(!ready){q('#res').textContent='Still loading. Try again in a moment.';return}
+    settings={...settings,wage:Math.max(0,+q('#rate').value||0)};if(store()){dlg.close();render()}else q('#res').textContent='That did not save. Try again.'};
+  dlg.showModal()}
 function tabInfo(){const today=iso(Date.now()),w=monday(today);let sum=0;for(let i=0;i<7;i++)sum+=dayWork(addDays(w,i));
   const h=sum/36e5;$('goaln').textContent=Math.floor(h)+' / 40';$('goalb').style.width=Math.min(100,h/40*100)+'%';
   $('title').classList.toggle('done',!open()&&dayWork(today)>0)}
